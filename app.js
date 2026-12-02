@@ -111,20 +111,25 @@ function stopper() {
 }
 function jouer(r) {
   const m = r.video ? vid : aud; vid.hidden = !r.video; let i = -1, last = -1;
-  // Essaie chaque URL à tour de rôle : erreur, fin de flux ou lecture figée => URL suivante
-  const suivant = async () => {
+  const nat = !!m.canPlayType('application/vnd.apple.mpegurl'), log = ['natif=' + (nat ? 'oui' : 'non')];
+  // hls.js d'abord (si pas de HLS natif), puis lecture native ; une URL après l'autre
+  const essais = r.urls.flatMap((u) => /\.m3u8/.test(u) && !nat ? [[u, 'hls'], [u, 'natif']] : [[u, 'natif']]);
+  const suivant = async (why) => {
     clearInterval(wd); if (hls) { hls.destroy(); hls = null; }
-    if (++i >= r.urls.length) { stopper(); return dire('Lecture impossible'); }
-    const u = r.urls[i]; last = -1;
-    if (/\.m3u8/.test(u) && !m.canPlayType('application/vnd.apple.mpegurl')) {
-      await chargerHls(); hls = new window.Hls();
-      hls.on(window.Hls.Events.ERROR, (e, d) => d.fatal && suivant());
+    if (why) log.push(why);
+    if (++i >= essais.length) { stopper(); dire('Lecture impossible'); msg.textContent = 'Lecture impossible : ' + log.join(' | '); return; }
+    const [u, mode] = essais[i], k = i, h = new URL(u).hostname; last = -1;
+    m.onerror = () => k === i && suivant(h + ' ' + mode + ' erreur ' + (m.error ? m.error.code : '?'));
+    m.onended = () => r.live && k === i && suivant(h + ' fin de flux');
+    if (mode === 'hls') {
+      await chargerHls(); const H = window.Hls;
+      if (!H.isSupported()) return suivant(h + ' hls non supporté');
+      hls = new H(); hls.on(H.Events.ERROR, (e, d) => d.fatal && k === i && suivant(h + ' hls ' + d.details));
       hls.loadSource(u); hls.attachMedia(m);
     } else m.src = u;
     m.play().catch(() => {});
-    if (r.live) wd = setInterval(() => { if (!m.paused && m.currentTime === last) suivant(); last = m.currentTime; }, 8000);
+    if (r.live) wd = setInterval(() => { if (!m.paused && m.currentTime === last) suivant(h + ' ' + mode + ' figé'); last = m.currentTime; }, 8000);
   };
-  m.onerror = m.onended = () => r.live ? suivant() : (m.getAttribute('src') && dire('Lecture impossible'));
   msg.textContent = '▶ ' + r.titre; suivant();
   if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: r.titre });
 }
