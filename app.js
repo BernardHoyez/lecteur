@@ -85,36 +85,49 @@ async function iptv(q) {
       let j = i + 1; while (L[j] && L[j].startsWith('#')) j++;
       const u = (L[j] || '').trim(); if (u.startsWith('https')) items.push({ nom: L[i].split(',').pop().trim(), url: u });
     }
-    return best(q, items, (x) => x.nom);
+    const b = best(q, items, (x) => x.nom); if (!b) return null;
+    const base = (n) => norm(n.replace(/\(.*$/, ''));
+    return { nom: b.nom, urls: [b.url, ...items.filter((x) => x !== b && base(x.nom) === base(b.nom)).map((x) => x.url)] };
   } catch (e) { return null; }
 }
 async function chercher(c, q) {
   if (c === 'musique' || c === 'video') {
     const it = best(q, (await lib()).filter((x) => x.kind === c), (x) => x.path);
     if (!it) return null;
-    try { return { url: URL.createObjectURL(it.handle ? await it.handle.getFile() : it.file), titre: it.name, video: c === 'video' }; } catch (e) { return null; }
+    try { return { urls: [URL.createObjectURL(it.handle ? await it.handle.getFile() : it.file)], titre: it.name, video: c === 'video' }; } catch (e) { return null; }
   }
   const cat = (await fetch('chaines.json').then((r) => r.json()).catch(() => ({})))[c] || [];
   const ch = best(q, cat, (x) => x.nom + ' ' + (x.alias || '')) || (c === 'radio' ? await radioBrowser(q) : await iptv(q));
-  return ch && { url: ch.url, titre: ch.nom, video: c === 'tv' };
+  return ch && { urls: ch.urls || [ch.url], titre: ch.nom, video: c === 'tv', live: true };
 }
 
 // ---------- Lecture ----------
+let wd = null;
+const chargerHls = () => window.Hls ? Promise.resolve() : new Promise((ok) => Object.assign(document.head.appendChild(document.createElement('script')), { src: 'https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js', onload: ok }));
 function stopper() {
-  speechSynthesis.cancel();
-  [vid, aud].forEach((m) => { m.pause(); m.removeAttribute('src'); m.load(); });
+  speechSynthesis.cancel(); clearInterval(wd);
+  [vid, aud].forEach((m) => { m.onerror = m.onended = null; m.pause(); m.removeAttribute('src'); m.load(); });
   if (hls) { hls.destroy(); hls = null; }
 }
 function jouer(r) {
-  const m = r.video ? vid : aud; vid.hidden = !r.video;
-  if (/\.m3u8/.test(r.url) && !m.canPlayType('application/vnd.apple.mpegurl')) {
-    const go = () => { hls = new window.Hls(); hls.loadSource(r.url); hls.attachMedia(m); m.play(); };
-    if (window.Hls) go(); else Object.assign(document.head.appendChild(document.createElement('script')), { src: 'https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js', onload: go });
-  } else { m.src = r.url; m.play().catch(() => dire('Lecture impossible')); }
-  msg.textContent = '▶ ' + r.titre;
+  const m = r.video ? vid : aud; vid.hidden = !r.video; let i = -1, last = -1;
+  // Essaie chaque URL à tour de rôle : erreur, fin de flux ou lecture figée => URL suivante
+  const suivant = async () => {
+    clearInterval(wd); if (hls) { hls.destroy(); hls = null; }
+    if (++i >= r.urls.length) { stopper(); return dire('Lecture impossible'); }
+    const u = r.urls[i]; last = -1;
+    if (/\.m3u8/.test(u) && !m.canPlayType('application/vnd.apple.mpegurl')) {
+      await chargerHls(); hls = new window.Hls();
+      hls.on(window.Hls.Events.ERROR, (e, d) => d.fatal && suivant());
+      hls.loadSource(u); hls.attachMedia(m);
+    } else m.src = u;
+    m.play().catch(() => {});
+    if (r.live) wd = setInterval(() => { if (!m.paused && m.currentTime === last) suivant(); last = m.currentTime; }, 8000);
+  };
+  m.onerror = m.onended = () => r.live ? suivant() : (m.getAttribute('src') && dire('Lecture impossible'));
+  msg.textContent = '▶ ' + r.titre; suivant();
   if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: r.titre });
 }
-[vid, aud].forEach((m) => { m.onerror = () => m.getAttribute('src') && dire('Lecture impossible'); });
 
 // ---------- Dialogue ----------
 async function lancer() {

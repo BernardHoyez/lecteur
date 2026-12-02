@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lecteur-cache-v2';
+const CACHE_NAME = 'lecteur-cache-v3';
 const PRECACHE_ASSETS = ['./', './index.html', './app.js', './manifest.json', './chaines.json', './icon192.png', './icon512.png'];
 const APP_PATHS = PRECACHE_ASSETS.map((p) => new URL(p, self.registration.scope).pathname);
 
