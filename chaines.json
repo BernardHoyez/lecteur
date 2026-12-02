@@ -1,5 +1,8 @@
 {"_aide":"Ajoutez vos chaînes : {\"nom\":\"...\",\"alias\":\"...\",\"url\":\"https://...\"}. Hors de cette liste, la radio est cherchée sur radio-browser.info et la télé dans la playlist iptv-org (France).",
-"tv":[],
+"tv":[
+{"nom":"Arte","alias":"art","url":"https://r.eu.cdn-redge.media/livehls/oeu/mt/live/arte_fr/live.livx/playlist.m3u8"},
+{"nom":"CNews","alias":"c news","url":"https://n-5-2.eu.cdn-redge.media/livehls/oeu/mt/live/cnews/live.livx/playlist.m3u8"}
+],
 "radio":[
 {"nom":"France Inter","url":"https://icecast.radiofrance.fr/franceinter-midfi.mp3"},
 {"nom":"France Info","url":"https://icecast.radiofrance.fr/franceinfo-midfi.mp3"},

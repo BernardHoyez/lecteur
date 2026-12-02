@@ -7,7 +7,8 @@ let hls = null;
 const norm = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 const STOP = new Set(['le', 'la', 'les', 'l', 'de', 'du', 'des', 'd', 'un', 'une', 'et', 'en', 'sur', 'chaine']);
 const toks = (s) => { const t = norm(s).split(' ').filter(Boolean); const f = t.filter((w) => !STOP.has(w)); return f.length ? f : t; };
-const score = (q, hay) => { const t = toks(q), h = ' ' + norm(hay) + ' '; return t.length ? t.filter((w) => h.includes(' ' + w)).length / t.length : 0; };
+const compact = (s) => norm(s).replace(/ /g, '');
+const score = (q, hay) => { const t = toks(q), h = ' ' + norm(hay) + ' '; if (compact(q).length >= 3 && compact(hay).includes(compact(q))) return 1; return t.length ? t.filter((w) => h.includes(' ' + w)).length / t.length : 0; };
 function best(q, items, key) {
   let b = null, bs = 0;
   for (const it of items) { const s = score(q, key(it)); if (s > bs || (s === bs && b && key(it).length < key(b).length)) { b = it; bs = s; } }
