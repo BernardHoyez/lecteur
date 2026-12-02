@@ -1,0 +1,141 @@
+const $ = (s) => document.querySelector(s);
+const btn = $('#go'), msg = $('#msg'), vid = $('#v'), aud = $('#a');
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let hls = null;
+
+// ---------- Recherche floue ----------
+const norm = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const STOP = new Set(['le', 'la', 'les', 'l', 'de', 'du', 'des', 'd', 'un', 'une', 'et', 'en', 'sur', 'chaine']);
+const toks = (s) => { const t = norm(s).split(' ').filter(Boolean); const f = t.filter((w) => !STOP.has(w)); return f.length ? f : t; };
+const score = (q, hay) => { const t = toks(q), h = ' ' + norm(hay) + ' '; return t.length ? t.filter((w) => h.includes(' ' + w)).length / t.length : 0; };
+function best(q, items, key) {
+  let b = null, bs = 0;
+  for (const it of items) { const s = score(q, key(it)); if (s > bs || (s === bs && b && key(it).length < key(b).length)) { b = it; bs = s; } }
+  return b && bs >= (toks(q).length <= 2 ? 1 : 0.66) ? b : null;
+}
+
+// ---------- Voix ----------
+const dire = (t) => new Promise((r) => {
+  msg.textContent = t; speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(t); u.lang = 'fr-FR';
+  u.onend = u.onerror = () => setTimeout(r, 250);
+  speechSynthesis.speak(u);
+});
+const ecouter = () => new Promise((res) => {
+  const r = new SR(); r.lang = 'fr-FR'; r.maxAlternatives = 3; let done = false;
+  r.onresult = (e) => { done = true; res([...e.results[0]].map((a) => a.transcript)); };
+  r.onerror = (e) => { done = true; res(e.error === 'not-allowed' ? 'denied' : null); };
+  r.onend = () => done || res(null);
+  msg.textContent = '🎤 Je vous écoute…'; r.start();
+});
+const demander = async (t) => { await dire(t); const a = await ecouter(); return Array.isArray(a) ? norm(a[0]) : ''; };
+const CATS = { tv: ['tele', 'television', 'tv'], radio: ['radio'], musique: ['musique', 'morceau', 'chanson'], video: ['video', 'film'] };
+function categorie(alts) {
+  for (const a of alts) {
+    const t = norm(a).split(' ');
+    for (const [c, ws] of Object.entries(CATS)) if (ws.includes(t[0])) return { c, reste: t.slice(1).join(' ') };
+  }
+  return null;
+}
+
+// ---------- Bibliothèque locale (IndexedDB) ----------
+const db = () => new Promise((ok, ko) => { const r = indexedDB.open('lecteur', 1); r.onupgradeneeded = () => r.result.createObjectStore('s'); r.onsuccess = () => ok(r.result); r.onerror = ko; });
+const get = async (k) => { const d = await db(); return new Promise((ok) => { const q = d.transaction('s').objectStore('s').get(k); q.onsuccess = () => ok(q.result); }); };
+const put = async (k, v) => { const d = await db(); return new Promise((ok) => { const t = d.transaction('s', 'readwrite'); t.objectStore('s').put(v, k); t.oncomplete = ok; }); };
+const lib = async () => (await get('lib')) || [];
+const EXT = { mp3: 'musique', m4a: 'musique', aac: 'musique', ogg: 'musique', opus: 'musique', flac: 'musique', wav: 'musique', mp4: 'video', webm: 'video', mkv: 'video', mov: 'video', m4v: 'video', '3gp': 'video' };
+const kindOf = (n) => EXT[n.split('.').pop().toLowerCase()];
+async function scan(dir, path, out) {
+  for await (const [n, h] of dir.entries()) {
+    if (h.kind === 'directory') await scan(h, path + '/' + n, out);
+    else if (kindOf(n)) out.push({ kind: kindOf(n), name: n, path: path + '/' + n, handle: h });
+  }
+}
+async function refresh() { $('#n').textContent = (await lib()).length + ' fichier(s) indexé(s)'; }
+async function ajouter(out) { await put('lib', (await lib()).concat(out)); refresh(); }
+$('#lib').onclick = async () => {
+  try {
+    if (window.showDirectoryPicker) {
+      const d = await showDirectoryPicker(), out = [];
+      msg.textContent = 'Indexation…'; await scan(d, d.name, out);
+      await put('dirs', ((await get('dirs')) || []).concat(d)); await ajouter(out);
+      msg.textContent = 'Dossier indexé';
+    } else $('#f').click();
+  } catch (e) { msg.textContent = 'Indexation annulée'; }
+};
+$('#f').onchange = (e) => ajouter([...e.target.files].map((f) => ({
+  kind: kindOf(f.name) || (f.type.startsWith('video') ? 'video' : 'musique'), name: f.name, path: f.webkitRelativePath || f.name, file: f })));
+async function acces() { // permission de lecture des dossiers (geste utilisateur = clic)
+  for (const d of (await get('dirs')) || []) try { if (await d.queryPermission({ mode: 'read' }) !== 'granted') await d.requestPermission({ mode: 'read' }); } catch (e) {}
+}
+
+// ---------- Chaînes en direct ----------
+async function radioBrowser(q) {
+  try {
+    const r = await fetch('https://de1.api.radio-browser.info/json/stations/search?limit=15&hidebroken=true&order=clickcount&reverse=true&name=' + encodeURIComponent(q));
+    const l = (await r.json()).filter((s) => (s.url_resolved || '').startsWith('https'));
+    return l[0] && { nom: l[0].name, url: l[0].url_resolved };
+  } catch (e) { return null; }
+}
+async function iptv(q) {
+  try {
+    const L = (await (await fetch('https://iptv-org.github.io/iptv/countries/fr.m3u')).text()).split('\n'), items = [];
+    for (let i = 0; i < L.length; i++) if (L[i].startsWith('#EXTINF')) {
+      let j = i + 1; while (L[j] && L[j].startsWith('#')) j++;
+      const u = (L[j] || '').trim(); if (u.startsWith('https')) items.push({ nom: L[i].split(',').pop().trim(), url: u });
+    }
+    return best(q, items, (x) => x.nom);
+  } catch (e) { return null; }
+}
+async function chercher(c, q) {
+  if (c === 'musique' || c === 'video') {
+    const it = best(q, (await lib()).filter((x) => x.kind === c), (x) => x.path);
+    if (!it) return null;
+    try { return { url: URL.createObjectURL(it.handle ? await it.handle.getFile() : it.file), titre: it.name, video: c === 'video' }; } catch (e) { return null; }
+  }
+  const cat = (await fetch('chaines.json').then((r) => r.json()).catch(() => ({})))[c] || [];
+  const ch = best(q, cat, (x) => x.nom + ' ' + (x.alias || '')) || (c === 'radio' ? await radioBrowser(q) : await iptv(q));
+  return ch && { url: ch.url, titre: ch.nom, video: c === 'tv' };
+}
+
+// ---------- Lecture ----------
+function stopper() {
+  speechSynthesis.cancel();
+  [vid, aud].forEach((m) => { m.pause(); m.removeAttribute('src'); m.load(); });
+  if (hls) { hls.destroy(); hls = null; }
+}
+function jouer(r) {
+  const m = r.video ? vid : aud; vid.hidden = !r.video;
+  if (/\.m3u8/.test(r.url) && !m.canPlayType('application/vnd.apple.mpegurl')) {
+    const go = () => { hls = new window.Hls(); hls.loadSource(r.url); hls.attachMedia(m); m.play(); };
+    if (window.Hls) go(); else Object.assign(document.head.appendChild(document.createElement('script')), { src: 'https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js', onload: go });
+  } else { m.src = r.url; m.play().catch(() => dire('Lecture impossible')); }
+  msg.textContent = '▶ ' + r.titre;
+  if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: r.titre });
+}
+[vid, aud].forEach((m) => { m.onerror = () => m.getAttribute('src') && dire('Lecture impossible'); });
+
+// ---------- Dialogue ----------
+async function lancer() {
+  stopper(); await acces();
+  const a = await ecouter();
+  if (a === 'denied') return void (msg.textContent = 'Micro refusé : autorisez-le dans les réglages du navigateur.');
+  const k = a && categorie(a);
+  if (!k) return dire(a ? 'Dites télé, radio, musique ou vidéo.' : "Je n'ai rien entendu.");
+  let q = k.reste;
+  if (!q) {
+    q = await demander(k.c === 'musique' ? 'Quel auteur ou chanteur ?' : k.c === 'video' ? 'Quel titre ou quel auteur ?' : 'Quelle chaîne ?');
+    if (q && k.c === 'musique') { const t = await demander('Quel titre ?'); if (t) q += ' ' + t; }
+  }
+  const r = q && await chercher(k.c, q);
+  if (!r) return dire('Non trouvé');
+  await dire('Trouvé'); jouer(r);
+}
+btn.onclick = async () => {
+  if (!SR) { msg.textContent = 'Reconnaissance vocale indisponible : utilisez Chrome.'; return; }
+  btn.disabled = true;
+  try { await lancer(); } catch (e) { msg.textContent = 'Erreur : ' + e.message; }
+  btn.disabled = false;
+};
+refresh();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');

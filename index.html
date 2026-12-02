@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="manifest.json"><link rel="icon" href="icon192.png">
+<title>Lecteur</title>
+<style>
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1.2rem;background:#0f172a;color:#e2e8f0;font-family:system-ui,sans-serif;text-align:center}
+#go{font-size:1.6rem;padding:1.4rem 2rem;border:0;border-radius:3rem;background:#38bdf8;color:#0f172a;font-weight:700}
+#go:disabled{opacity:.5}
+#msg{min-height:2em;padding:0 1rem}
+video{width:100%;max-height:60vh;background:#000}
+small{opacity:.7}#lib{background:none;border:1px solid #475569;color:inherit;border-radius:.5rem;padding:.4rem .8rem}
+</style></head><body>
+<button id="go">🎧 Ecouter/Regarder</button>
+<div id="msg">Dites : télé, radio, musique ou vidéo</div>
+<video id="v" controls playsinline hidden></video><audio id="a"></audio>
+<div><button id="lib">📁 Indexer mes musiques/vidéos</button><br><small id="n"></small></div>
+<input id="f" type="file" multiple accept="audio/*,video/*" hidden>
+<script src="app.js"></script>
+</body></html>

@@ -1,0 +1,10 @@
+{"_aide":"Ajoutez vos chaînes : {\"nom\":\"...\",\"alias\":\"...\",\"url\":\"https://...\"}. Hors de cette liste, la radio est cherchée sur radio-browser.info et la télé dans la playlist iptv-org (France).",
+"tv":[],
+"radio":[
+{"nom":"France Inter","url":"https://icecast.radiofrance.fr/franceinter-midfi.mp3"},
+{"nom":"France Info","url":"https://icecast.radiofrance.fr/franceinfo-midfi.mp3"},
+{"nom":"France Culture","url":"https://icecast.radiofrance.fr/franceculture-midfi.mp3"},
+{"nom":"France Musique","url":"https://icecast.radiofrance.fr/francemusique-midfi.mp3"},
+{"nom":"FIP","url":"https://icecast.radiofrance.fr/fip-midfi.mp3"},
+{"nom":"Mouv","url":"https://icecast.radiofrance.fr/mouv-midfi.mp3"}
+]}
