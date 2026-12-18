@@ -163,15 +163,19 @@ function jouer(r) {
 // ---------- Dialogue ----------
 async function lancer() {
   stopper(); await acces();
+  await dire('Que souhaitez-vous écouter ? Dites télé, radio, musique ou vidéo.');
   const a = await ecouter();
   if (a === 'denied') return void (msg.textContent = 'Micro refusé : autorisez-le dans les réglages du navigateur.');
   const k = a && categorie(a);
   if (!k) return dire(a ? 'Dites télé, radio, musique ou vidéo.' : "Je n'ai rien entendu.");
+  const confirmation = { tv: 'Télévision.', radio: 'Radio.', musique: 'Musique.', video: 'Vidéo.' };
+  await dire(confirmation[k.c]);
   let q = k.reste;
   if (!q) {
     if (k.c === 'musique') {
       const auteurBrut = await demander('Quel auteur ou chanteur ?');
       if (!auteurBrut) return dire("Je n'ai pas reconnu le nom de l'auteur.");
+      await dire(`J'ai reconnu : ${auteurBrut}.`);
       const fichiersAuteur = await titresPourAuteur(auteurBrut);
       afficherTitresAuteur(auteurBrut, fichiersAuteur);
       if (!fichiersAuteur.length) return dire(`Aucun titre trouvé pour ${auteurBrut}`);
