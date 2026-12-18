@@ -40,7 +40,30 @@ function categorie(alts) {
 const db = () => new Promise((ok, ko) => { const r = indexedDB.open('lecteur', 1); r.onupgradeneeded = () => r.result.createObjectStore('s'); r.onsuccess = () => ok(r.result); r.onerror = ko; });
 const get = async (k) => { const d = await db(); return new Promise((ok) => { const q = d.transaction('s').objectStore('s').get(k); q.onsuccess = () => ok(q.result); }); };
 const put = async (k, v) => { const d = await db(); return new Promise((ok) => { const t = d.transaction('s', 'readwrite'); t.objectStore('s').put(v, k); t.oncomplete = ok; }); };
-const lib = async () => (await get('lib')) || [];
+// Un chemin normalisé sert d'identifiant stable : une réindexation du même
+// fichier remplace son ancienne entrée au lieu de créer un doublon.
+function cheminCle(f) {
+  return String(f.path || f.name || '')
+    .replace(/\\/g, '/')
+    .replace(/\/{2,}/g, '/')
+    .replace(/^\.\//, '')
+    .replace(/\/$/, '');
+}
+function dedoublonner(fichiers) {
+  const uniques = new Map();
+  for (const f of fichiers || []) {
+    const cle = cheminCle(f);
+    if (cle) uniques.set(cle, { ...f, path: cle });
+  }
+  return [...uniques.values()];
+}
+async function lib() {
+  const stockee = (await get('lib')) || [];
+  const unique = dedoublonner(stockee);
+  // Nettoie aussi les doublons provenant des indexations précédentes.
+  if (unique.length !== stockee.length) await put('lib', unique);
+  return unique;
+}
 const EXT = { mp3: 'musique', m4a: 'musique', aac: 'musique', ogg: 'musique', opus: 'musique', flac: 'musique', wav: 'musique', mp4: 'video', webm: 'video', mkv: 'video', mov: 'video', m4v: 'video', '3gp': 'video' };
 const kindOf = (n) => EXT[n.split('.').pop().toLowerCase()];
 async function scan(dir, path, out) {
@@ -50,7 +73,13 @@ async function scan(dir, path, out) {
   }
 }
 async function refresh() { $('#n').textContent = (await lib()).length + ' fichier(s) indexé(s)'; }
-async function ajouter(out) { await put('lib', (await lib()).concat(out)); refresh(); }
+async function ajouter(out) {
+  // Les anciennes entrées sont conservées. Les nouveaux fichiers remplacent
+  // uniquement ceux qui ont exactement le même chemin normalisé.
+  const fusion = dedoublonner([...(await lib()), ...(out || [])]);
+  await put('lib', fusion);
+  await refresh();
+}
 $('#lib').onclick = async () => {
   try {
     if (window.showDirectoryPicker) {
