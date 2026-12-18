@@ -1,7 +1,7 @@
-Modification de la PWA Lecteur
+Correctif de reconnaissance des titres musicaux
 
-Dans le dialogue musical, la PWA demande le nom de l’auteur ou du chanteur. Après la réponse vocale, elle filtre la bibliothèque locale et affiche uniquement les titres dont le chemin/nom de fichier correspond à cet auteur. Elle demande ensuite le titre et recherche ce titre uniquement parmi les fichiers filtrés pour cet auteur. Si aucun fichier ne correspond, elle l’indique et ne propose pas la bibliothèque complète.
+Le dialogue conserve toutes les alternatives proposées par la reconnaissance vocale au lieu de ne garder que la première transcription. Pour retrouver le morceau, la PWA compare les mots reconnus au titre affiché (sans l'extension et, si le fichier est nommé « Artiste - Titre », sans le nom de l'artiste). La comparaison tolère les petites erreurs de transcription vocale, les accents et la ponctuation, avec des seuils prudents pour limiter les mauvais choix.
 
-Les fichiers du type « Artiste - Titre.mp3 » sont affichés sous la forme du seul titre. Les autres noms de fichiers sont affichés sans leur extension.
+La bibliothèque IndexedDB et l'indexation anti-doublons sont conservées. Les questions vocales et la synthèse vocale restent inchangées.
 
-Déploiement : remplacer app.js et index.html dans le dépôt GitHub BernardHoyez/lecteur par les fichiers fournis. Conserver les autres fichiers existants (chaines.json, manifest.json, sw.js, icônes).
+Installation : remplacer app.js (et éventuellement LISEZ-MOI.txt) dans le dépôt GitHub. Ne pas effacer les données du navigateur.

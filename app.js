@@ -4,7 +4,7 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let hls = null;
 // ---------- Recherche floue ----------
 const norm = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
-const STOP = new Set(['le', 'la', 'les', 'l', 'de', 'du', 'des', 'd', 'un', 'une', 'et', 'en', 'sur', 'chaine']);
+const STOP = new Set(['le', 'la', 'les', 'l', 'de', 'du', 'des', 'd', 'un', 'une', 'et', 'en', 'sur', 'chaine', 'je', 'veux', 'voudrais', 'ecouter', 'entendre', 'mets', 'met', 'moi', 'joue', 'jouer', 's il', 'te', 'plait', 'svp']);
 const toks = (s) => { const t = norm(s).split(' ').filter(Boolean); const f = t.filter((w) => !STOP.has(w)); return f.length ? f : t; };
 const compact = (s) => norm(s).replace(/ /g, '');
 const score = (q, hay) => { const t = toks(q), h = ' ' + norm(hay) + ' '; if (compact(q).length >= 3 && compact(hay).includes(compact(q))) return 1; return t.length ? t.filter((w) => h.includes(' ' + w)).length / t.length : 0; };
@@ -12,6 +12,50 @@ function best(q, items, key) {
   let b = null, bs = 0;
   for (const it of items) { const s = score(q, key(it)); if (s > bs || (s === bs && b && key(it).length < key(b).length)) { b = it; bs = s; } }
   return b && bs >= (toks(q).length <= 2 ? 1 : 0.66) ? b : null;
+}
+// Tolérance aux petites erreurs de transcription (accents, mots proches, ponctuation).
+function distance(a, b) {
+  const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let diagonal = prev[0]; prev[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const old = prev[j];
+      prev[j] = Math.min(prev[j] + 1, prev[j - 1] + 1, diagonal + (a[i - 1] === b[j - 1] ? 0 : 1));
+      diagonal = old;
+    }
+  }
+  return prev[b.length];
+}
+function titreScore(transcription, fichier) {
+  const q = toks(transcription), nom = toks(titreAffiche(fichier));
+  if (!q.length || !nom.length) return 0;
+  const qCompact = q.join(''), nCompact = nom.join('');
+  if (qCompact === nCompact || nCompact.includes(qCompact) || qCompact.includes(nCompact)) return 1;
+  // Chaque mot entendu doit correspondre à un mot du titre, avec une petite
+  // tolérance phonétique/ASR pour les titres mal transcrits.
+  const correspondances = q.map((mot) => {
+    let meilleur = 0;
+    for (const cible of nom) {
+      if (mot === cible) return 1;
+      if (mot.length >= 4 && cible.length >= 4) {
+        const sim = 1 - distance(mot, cible) / Math.max(mot.length, cible.length);
+        meilleur = Math.max(meilleur, sim);
+      }
+    }
+    return meilleur;
+  });
+  const couverture = correspondances.filter((v) => v >= 0.72).length / q.length;
+  const moyenne = correspondances.reduce((a, b) => a + b, 0) / correspondances.length;
+  return couverture * 0.75 + moyenne * 0.25;
+}
+function meilleurTitre(transcriptions, fichiers) {
+  let gagnant = null, meilleur = 0;
+  for (const transcription of transcriptions) for (const f of fichiers) {
+    const s = titreScore(transcription, f);
+    if (s > meilleur) { meilleur = s; gagnant = f; }
+  }
+  const mots = Math.max(0, ...transcriptions.map((t) => toks(t).length));
+  return gagnant && meilleur >= (mots <= 1 ? 0.98 : mots === 2 ? 0.82 : 0.72) ? gagnant : null;
 }
 // ---------- Voix : synthèse et reconnaissance sécurisées ----------
 const synth = window.speechSynthesis;
@@ -80,7 +124,7 @@ const ecouter = () => new Promise((resolve) => {
   try { r.start(); }
   catch (e) { finish('error:start'); }
 });
-const demander = async (t) => { await dire(t); const a = await ecouter(); return Array.isArray(a) ? norm(a[0] || '') : ''; };
+const demander = async (t) => { await dire(t); const a = await ecouter(); return Array.isArray(a) ? a.map((v) => norm(v)).filter(Boolean) : []; };
 const CATS = { tv: ['tele', 'television', 'tv'], radio: ['radio'], musique: ['musique', 'morceau', 'chanson'], video: ['video', 'film'] };
 function categorie(alts) {
   for (const a of alts) {
@@ -257,16 +301,21 @@ async function lancer() {
   let q = k.reste;
   if (!q) {
     if (k.c === 'musique') {
-      const auteurBrut = await demander('Quel auteur ou chanteur ?');
-      if (!auteurBrut) return dire("Je n'ai pas reconnu le nom de l'auteur.");
+      const reponsesAuteur = await demander('Quel auteur ou chanteur ?');
+      if (!reponsesAuteur.length) return dire("Je n'ai pas reconnu le nom de l'auteur.");
+      const auteurBrut = reponsesAuteur[0];
       await dire(`J'ai reconnu : ${auteurBrut}.`);
-      const fichiersAuteur = await titresPourAuteur(auteurBrut);
+      let fichiersAuteur = [];
+      for (const candidat of reponsesAuteur) {
+        fichiersAuteur = await titresPourAuteur(candidat);
+        if (fichiersAuteur.length) break;
+      }
       afficherTitresAuteur(auteurBrut, fichiersAuteur);
       if (!fichiersAuteur.length) return dire(`Aucun titre trouvé pour ${auteurBrut}`);
-      const titre = await demander('Quel titre ?');
-      if (!titre) return dire("Je n'ai pas reconnu le titre.");
-      const choisi = best(titre, fichiersAuteur, (x) => titreAffiche(x) + ' ' + x.name);
-      if (!choisi) return dire('Titre non trouvé pour cet auteur');
+      const reponsesTitre = await demander('Quel titre ?');
+      if (!reponsesTitre.length) return dire("Je n'ai pas reconnu le titre.");
+      const choisi = meilleurTitre(reponsesTitre, fichiersAuteur);
+      if (!choisi) return dire('Titre non trouvé. Répétez le titre en articulant, ou choisissez un titre affiché.');
       try {
         const fichier = choisi.handle ? await choisi.handle.getFile() : choisi.file;
         if (!fichier) return dire('Fichier inaccessible');
@@ -274,7 +323,7 @@ async function lancer() {
         jouer({ urls: [URL.createObjectURL(fichier)], titre: titreAffiche(choisi), video: false });
       } catch (e) { await dire('Fichier inaccessible'); }
       return;
-    } else q = await demander(k.c === 'video' ? 'Quel titre ou quel auteur ?' : 'Quelle chaîne ?');
+    } else { const reponses = await demander(k.c === 'video' ? 'Quel titre ou quel auteur ?' : 'Quelle chaîne ?'); q = reponses[0] || ''; }
   }
   const r = q && await chercher(k.c, q);
   if (!r) return dire('Non trouvé');
