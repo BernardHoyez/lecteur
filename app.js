@@ -168,6 +168,7 @@ function afficherTitresAuteur(auteur, fichiers) {
     zone.setAttribute('aria-live', 'polite');
     msg.insertAdjacentElement('afterend', zone);
   }
+  zone.hidden = false;
   zone.replaceChildren();
   const h = document.createElement('strong');
   h.textContent = fichiers.length
@@ -215,12 +216,26 @@ async function chercher(c, q) {
 let wd = null;
 const chargerHls = () => window.Hls ? Promise.resolve() : new Promise((ok) => Object.assign(document.head.appendChild(document.createElement('script')), { src: 'https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js', onload: ok }));
 function stopper() {
-  speechSynthesis.cancel(); clearInterval(wd);
-  [vid, aud].forEach((m) => { m.onerror = m.onended = null; m.pause(); m.removeAttribute('src'); m.load(); });
+  if (synth) synth.cancel();
+  clearInterval(wd);
+  [vid, aud].forEach((m) => {
+    m.onerror = m.onended = null;
+    m.pause();
+    m.removeAttribute('src');
+    m.load();
+    m.hidden = true;
+  });
+  // Le catalogue musical ne doit rester visible que pendant le choix d'un titre.
+  const catalogue = $('#catalogue');
+  if (catalogue) catalogue.hidden = true;
   if (hls) { hls.destroy(); hls = null; }
 }
 function jouer(r) {
-  const m = r.video ? vid : aud; vid.hidden = !r.video; let i = -1, last = -1;
+  const m = r.video ? vid : aud;
+  // Un seul lecteur est visible à la fois (TV/vidéo ou audio/radio/musique).
+  vid.hidden = !r.video;
+  aud.hidden = !!r.video;
+  let i = -1, last = -1;
   const nat = !!m.canPlayType('application/vnd.apple.mpegurl'), log = ['natif=' + (nat ? 'oui' : 'non')];
   const essais = r.urls.flatMap((u) => /\.m3u8/.test(u) && !nat ? [[u, 'hls'], [u, 'natif']] : [[u, 'natif']]);
   const suivant = async (why) => {
