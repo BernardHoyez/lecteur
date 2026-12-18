@@ -190,17 +190,56 @@ async function radioBrowser(q) {
     return l[0] && { nom: l[0].name, url: l[0].url_resolved };
   } catch (e) { return null; }
 }
-async function iptv(q) {
+let cacheIPTV = null;
+async function chargerIPTV() {
+  if (cacheIPTV) return cacheIPTV;
   try {
-    const L = (await (await fetch('https://iptv-org.github.io/iptv/countries/fr.m3u')).text()).split('\n'), items = [];
+    const texte = await (await fetch('https://iptv-org.github.io/iptv/countries/fr.m3u')).text();
+    const L = texte.split('\n'), items = [];
     for (let i = 0; i < L.length; i++) if (L[i].startsWith('#EXTINF')) {
       let j = i + 1; while (L[j] && L[j].startsWith('#')) j++;
-      const u = (L[j] || '').trim(); if (u.startsWith('https')) items.push({ nom: L[i].split(',').pop().trim(), url: u });
+      const u = (L[j] || '').trim();
+      if (u.startsWith('https')) items.push({ nom: L[i].split(',').pop().trim(), url: u });
     }
-    const b = best(q, items, (x) => x.nom); if (!b) return null;
-    const base = (n) => norm(n.replace(/\(.*$/, ''));
-    return { nom: b.nom, urls: [b.url, ...items.filter((x) => x !== b && base(x.nom) === base(b.nom)).map((x) => x.url)] };
-  } catch (e) { return null; }
+    cacheIPTV = items;
+    return items;
+  } catch (e) { return []; }
+}
+async function iptv(q) {
+  const items = await chargerIPTV();
+  const b = best(q, items, (x) => x.nom); if (!b) return null;
+  const base = (n) => norm(n.replace(/\(.*$/, ''));
+  return { nom: b.nom, urls: [b.url, ...items.filter((x) => x !== b && base(x.nom) === base(b.nom)).map((x) => x.url)] };
+}
+async function chainesTV() {
+  const config = (await fetch('chaines.json').then((r) => r.json()).catch(() => ({}))).tv || [];
+  const locaux = config.map((x) => ({ nom: x.nom || x.name || '', alias: x.alias || '', urls: x.urls || (x.url ? [x.url] : []) })).filter((x) => x.nom);
+  const enLigne = (await chargerIPTV()).map((x) => ({ nom: x.nom, urls: [x.url] }));
+  const vus = new Set(), tous = [];
+  for (const x of [...locaux, ...enLigne]) {
+    const cle = norm(x.nom);
+    if (!cle || vus.has(cle)) continue;
+    vus.add(cle); tous.push(x);
+  }
+  return tous.sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
+}
+function afficherChaines(chaines) {
+  let zone = $('#catalogue');
+  if (!zone) {
+    zone = document.createElement('section'); zone.id = 'catalogue';
+    zone.setAttribute('aria-live', 'polite');
+    msg.insertAdjacentElement('afterend', zone);
+  }
+  zone.hidden = false;
+  zone.replaceChildren();
+  const h = document.createElement('strong');
+  h.textContent = `${chaines.length} chaîne(s) disponible(s)`;
+  zone.appendChild(h);
+  const ul = document.createElement('ul');
+  for (const ch of chaines) {
+    const li = document.createElement('li'); li.textContent = ch.nom; ul.appendChild(li);
+  }
+  zone.appendChild(ul);
 }
 async function chercher(c, q) {
   if (c === 'musique' || c === 'video') {
@@ -219,7 +258,7 @@ function stopper() {
   if (synth) synth.cancel();
   clearInterval(wd);
   [vid, aud].forEach((m) => {
-    m.onerror = m.onended = null;
+    m.onerror = m.onended = m.onplaying = m.ontimeupdate = m.oncanplay = m.onwaiting = m.onstalled = null;
     m.pause();
     m.removeAttribute('src');
     m.load();
@@ -231,11 +270,13 @@ function stopper() {
   if (hls) { hls.destroy(); hls = null; }
 }
 function jouer(r) {
+  const catalogue = $('#catalogue');
+  if (catalogue) catalogue.hidden = true;
   const m = r.video ? vid : aud;
   // Un seul lecteur est visible à la fois (TV/vidéo ou audio/radio/musique).
   vid.hidden = !r.video;
   aud.hidden = !!r.video;
-  let i = -1, last = -1;
+  let i = -1, last = -1, lastProgressAt = Date.now(), lastPosition = -1;
   const nat = !!m.canPlayType('application/vnd.apple.mpegurl'), log = ['natif=' + (nat ? 'oui' : 'non')];
   const essais = r.urls.flatMap((u) => /\.m3u8/.test(u) && !nat ? [[u, 'hls'], [u, 'natif']] : [[u, 'natif']]);
   const suivant = async (why) => {
@@ -245,6 +286,13 @@ function jouer(r) {
     const [u, mode] = essais[i], k = i, h = new URL(u).hostname; last = -1;
     m.onerror = () => k === i && suivant(h + ' ' + mode + ' erreur ' + (m.error ? m.error.code : '?'));
     m.onended = () => r.live && k === i && suivant(h + ' fin de flux');
+    // Les événements de buffering ne sont pas assimilés à une panne immédiate.
+    const signalerProgression = () => { lastProgressAt = Date.now(); lastPosition = m.currentTime || 0; };
+    m.onplaying = signalerProgression;
+    m.ontimeupdate = signalerProgression;
+    m.oncanplay = signalerProgression;
+    m.onwaiting = () => { lastProgressAt = Date.now(); };
+    m.onstalled = () => { lastProgressAt = Date.now(); };
     if (mode === 'hls') {
       await chargerHls(); const H = window.Hls;
       if (!H.isSupported()) return suivant(h + ' hls non supporté');
@@ -260,7 +308,17 @@ function jouer(r) {
       m.controls = true;
       msg.textContent = 'Titre trouvé : ' + r.titre + '. Appuyez sur ▶ dans le lecteur pour démarrer la lecture.';
     }
-    if (r.live) wd = setInterval(() => { if (!m.paused && m.currentTime === last) suivant(h + ' ' + mode + ' figé'); last = m.currentTime; }, 8000);
+    if (r.live) {
+      lastProgressAt = Date.now(); lastPosition = m.currentTime || 0;
+      // Tolérance de 35 s aux chargements et gels brefs. Ne basculer que si
+      // le lecteur est réellement en lecture et que la position reste figée.
+      wd = setInterval(() => {
+        if (k !== i || m.paused || m.ended || m.readyState < 2) return;
+        const pos = m.currentTime || 0;
+        if (pos > lastPosition + 0.15) { lastPosition = pos; lastProgressAt = Date.now(); return; }
+        if (Date.now() - lastProgressAt > 35000) suivant(h + ' ' + mode + ' flux bloqué plus de 35 s');
+      }, 5000);
+    }
   };
   msg.textContent = '▶ ' + r.titre; suivant();
   if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: r.titre });
@@ -278,6 +336,19 @@ async function lancer() {
   const confirmation = { tv: 'Télévision.', radio: 'Radio.', musique: 'Musique.', video: 'Vidéo.' };
   await dire(confirmation[k.c]);
   let q = k.reste;
+  if (k.c === 'tv') {
+    const disponibles = await chainesTV();
+    afficherChaines(disponibles);
+    if (!disponibles.length) return dire('Je ne parviens pas à charger la liste des chaînes.');
+    if (!q) q = await demander('Quelle chaîne souhaitez-vous regarder ?');
+    if (!q) return dire("Je n'ai pas reconnu le nom de la chaîne.");
+    const locale = best(q, disponibles, (x) => x.nom + ' ' + (x.alias || ''));
+    if (locale && locale.urls && locale.urls.length) {
+      await dire('Chaîne trouvée : ' + locale.nom);
+      jouer({ urls: locale.urls, titre: locale.nom, video: true, live: true });
+      return;
+    }
+  }
   if (!q) {
     if (k.c === 'musique') {
       const auteurBrut = await demander('Quel auteur ou chanteur ?');
