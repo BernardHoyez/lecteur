@@ -13,21 +13,74 @@ function best(q, items, key) {
   for (const it of items) { const s = score(q, key(it)); if (s > bs || (s === bs && b && key(it).length < key(b).length)) { b = it; bs = s; } }
   return b && bs >= (toks(q).length <= 2 ? 1 : 0.66) ? b : null;
 }
-// ---------- Voix ----------
-const dire = (t) => new Promise((r) => {
-  msg.textContent = t; speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(t); u.lang = 'fr-FR';
-  u.onend = u.onerror = () => setTimeout(r, 250);
-  speechSynthesis.speak(u);
+// ---------- Voix : synthèse et reconnaissance sécurisées ----------
+const synth = window.speechSynthesis;
+const dire = (t) => new Promise((resolve) => {
+  msg.textContent = t;
+  if (!synth || !window.SpeechSynthesisUtterance) {
+    // La partie visuelle reste utilisable même sans synthèse vocale.
+    resolve();
+    return;
+  }
+  // Une seule annonce à la fois. Le délai de sécurité évite de bloquer
+  // tout le dialogue si le navigateur n'envoie pas onend/onerror.
+  synth.cancel();
+  const u = new SpeechSynthesisUtterance(t);
+  u.lang = 'fr-FR';
+  u.rate = 0.95;
+  let settled = false;
+  const finish = () => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(watchdog);
+    resolve();
+  };
+  const watchdog = setTimeout(finish, 15000);
+  u.onend = finish;
+  u.onerror = finish;
+  try {
+    synth.resume();
+    synth.speak(u);
+  } catch (e) { finish(); }
 });
-const ecouter = () => new Promise((res) => {
-  const r = new SR(); r.lang = 'fr-FR'; r.maxAlternatives = 3; let done = false;
-  r.onresult = (e) => { done = true; res([...e.results[0]].map((a) => a.transcript)); };
-  r.onerror = (e) => { done = true; res(e.error === 'not-allowed' ? 'denied' : null); };
-  r.onend = () => done || res(null);
-  msg.textContent = '🎤 Je vous écoute…'; r.start();
+const ecouter = () => new Promise((resolve) => {
+  if (!SR) { resolve('unsupported'); return; }
+  let r;
+  try { r = new SR(); }
+  catch (e) { resolve(null); return; }
+  r.lang = 'fr-FR';
+  r.maxAlternatives = 5;
+  r.continuous = false;
+  r.interimResults = false;
+  let settled = false;
+  let watchdog;
+  const finish = (value) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(watchdog);
+    try { r.onresult = r.onerror = r.onend = null; r.stop(); } catch (e) {}
+    resolve(value);
+  };
+  r.onstart = () => { msg.textContent = '🎤 Je vous écoute…'; };
+  r.onresult = (e) => {
+    const result = e.results && e.results[e.results.length - 1];
+    if (!result || !result.length) return;
+    // Les alternatives sont conservées pour améliorer la reconnaissance
+    // des noms propres et des titres.
+    finish([...result].map((a) => a.transcript).filter(Boolean));
+  };
+  r.onerror = (e) => {
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') finish('denied');
+    else if (e.error === 'no-speech') finish(null);
+    else finish('error:' + e.error);
+  };
+  r.onend = () => finish(null);
+  watchdog = setTimeout(() => finish(null), 12000);
+  msg.textContent = '🎤 Préparation du microphone…';
+  try { r.start(); }
+  catch (e) { finish('error:start'); }
 });
-const demander = async (t) => { await dire(t); const a = await ecouter(); return Array.isArray(a) ? norm(a[0]) : ''; };
+const demander = async (t) => { await dire(t); const a = await ecouter(); return Array.isArray(a) ? norm(a[0] || '') : ''; };
 const CATS = { tv: ['tele', 'television', 'tv'], radio: ['radio'], musique: ['musique', 'morceau', 'chanson'], video: ['video', 'film'] };
 function categorie(alts) {
   for (const a of alts) {
@@ -195,6 +248,8 @@ async function lancer() {
   await dire('Que souhaitez-vous écouter ? Dites télé, radio, musique ou vidéo.');
   const a = await ecouter();
   if (a === 'denied') return void (msg.textContent = 'Micro refusé : autorisez-le dans les réglages du navigateur.');
+  if (a === 'unsupported') return void (msg.textContent = 'Reconnaissance vocale indisponible : utilisez Chrome ou Edge à jour.');
+  if (typeof a === 'string' && a.startsWith('error:')) return void (msg.textContent = 'Erreur microphone (' + a.slice(6) + '). Vérifiez son autorisation et réessayez.');
   const k = a && categorie(a);
   if (!k) return dire(a ? 'Dites télé, radio, musique ou vidéo.' : "Je n'ai rien entendu.");
   const confirmation = { tv: 'Télévision.', radio: 'Radio.', musique: 'Musique.', video: 'Vidéo.' };
