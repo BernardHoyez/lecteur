@@ -1,7 +1,7 @@
 Modification de la PWA Lecteur
 
-Dans le dialogue musical, après « Quel auteur ou chanteur ? », la PWA affiche la liste complète des fichiers musicaux indexés, puis attend la réponse vocale. La question « Quel titre ? » est ensuite posée comme auparavant.
+Dans le dialogue musical, la PWA demande le nom de l’auteur ou du chanteur. Après la réponse vocale, elle filtre la bibliothèque locale et affiche uniquement les titres dont le chemin/nom de fichier correspond à cet auteur. Elle demande ensuite le titre et recherche ce titre uniquement parmi les fichiers filtrés pour cet auteur. Si aucun fichier ne correspond, elle l’indique et ne propose pas la bibliothèque complète.
 
-Déploiement : remplacer app.js et index.html dans le dépôt GitHub BernardHoyez/lecteur par les deux fichiers fournis. Conserver les autres fichiers existants (chaines.json, manifest.json, sw.js, icônes).
+Les fichiers du type « Artiste - Titre.mp3 » sont affichés sous la forme du seul titre. Les autres noms de fichiers sont affichés sans leur extension.
 
-La liste affichée correspond aux fichiers audio effectivement indexés dans la bibliothèque locale de la PWA. Si aucun fichier n'est indexé, un message invite à indexer le dossier musical.
+Déploiement : remplacer app.js et index.html dans le dépôt GitHub BernardHoyez/lecteur par les fichiers fournis. Conserver les autres fichiers existants (chaines.json, manifest.json, sw.js, icônes).

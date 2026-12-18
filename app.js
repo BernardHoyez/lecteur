@@ -66,9 +66,20 @@ $('#f').onchange = (e) => ajouter([...e.target.files].map((f) => ({
 async function acces() {
   for (const d of (await get('dirs')) || []) try { if (await d.queryPermission({ mode: 'read' }) !== 'granted') await d.requestPermission({ mode: 'read' }); } catch (e) {}
 }
-// Affiche tous les fichiers musicaux indexés avant d'ouvrir l'écoute vocale.
-async function afficherCatalogueMusique() {
-  const titres = (await lib()).filter((x) => x.kind === 'musique').sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+// Retrouve les fichiers correspondant à l'auteur prononcé et n'affiche que leurs titres.
+function titreAffiche(it) {
+  const base = it.name.replace(/\.[^.]+$/, '');
+  // Pour les noms du type « Artiste - Titre », ne montrer que le titre.
+  const m = base.match(/^(.+?)\s[-–—]\s(.+)$/);
+  return m ? m[2] : base;
+}
+async function titresPourAuteur(auteur) {
+  const fichiers = (await lib()).filter((x) => x.kind === 'musique');
+  const seuil = toks(auteur).length > 2 ? 0.66 : 1;
+  return fichiers.filter((x) => score(auteur, x.path || x.name) >= seuil)
+    .sort((a, b) => titreAffiche(a).localeCompare(titreAffiche(b), 'fr'));
+}
+function afficherTitresAuteur(auteur, fichiers) {
   let zone = $('#catalogue');
   if (!zone) {
     zone = document.createElement('section'); zone.id = 'catalogue';
@@ -77,13 +88,15 @@ async function afficherCatalogueMusique() {
   }
   zone.replaceChildren();
   const h = document.createElement('strong');
-  h.textContent = titres.length ? `Titres disponibles (${titres.length})` : 'Aucun titre musical indexé';
+  h.textContent = fichiers.length
+    ? `${fichiers.length} titre(s) trouvé(s) pour ${auteur}`
+    : `Aucun titre trouvé pour ${auteur}`;
   zone.appendChild(h);
-  if (!titres.length) {
-    const p = document.createElement('p'); p.textContent = 'Utilisez « Indexer mes musiques/vidéos » pour ajouter votre bibliothèque.'; zone.appendChild(p); return;
-  }
+  if (!fichiers.length) return;
   const ul = document.createElement('ul');
-  for (const t of titres) { const li = document.createElement('li'); li.textContent = t.name; ul.appendChild(li); }
+  for (const f of fichiers) {
+    const li = document.createElement('li'); li.textContent = titreAffiche(f); ul.appendChild(li);
+  }
   zone.appendChild(ul);
 }
 // ---------- Chaînes en direct ----------
@@ -157,11 +170,23 @@ async function lancer() {
   let q = k.reste;
   if (!q) {
     if (k.c === 'musique') {
-      await dire('Quel auteur ou chanteur ?');
-      await afficherCatalogueMusique();
-      const reponse = await ecouter(); q = Array.isArray(reponse) ? norm(reponse[0]) : '';
+      const auteurBrut = await demander('Quel auteur ou chanteur ?');
+      if (!auteurBrut) return dire("Je n'ai pas reconnu le nom de l'auteur.");
+      const fichiersAuteur = await titresPourAuteur(auteurBrut);
+      afficherTitresAuteur(auteurBrut, fichiersAuteur);
+      if (!fichiersAuteur.length) return dire(`Aucun titre trouvé pour ${auteurBrut}`);
+      const titre = await demander('Quel titre ?');
+      if (!titre) return dire("Je n'ai pas reconnu le titre.");
+      const choisi = best(titre, fichiersAuteur, (x) => titreAffiche(x) + ' ' + x.name);
+      if (!choisi) return dire('Titre non trouvé pour cet auteur');
+      try {
+        const fichier = choisi.handle ? await choisi.handle.getFile() : choisi.file;
+        if (!fichier) return dire('Fichier inaccessible');
+        await dire('Trouvé');
+        jouer({ urls: [URL.createObjectURL(fichier)], titre: titreAffiche(choisi), video: false });
+      } catch (e) { await dire('Fichier inaccessible'); }
+      return;
     } else q = await demander(k.c === 'video' ? 'Quel titre ou quel auteur ?' : 'Quelle chaîne ?');
-    if (q && k.c === 'musique') { const t = await demander('Quel titre ?'); if (t) q += ' ' + t; }
   }
   const r = q && await chercher(k.c, q);
   if (!r) return dire('Non trouvé');
