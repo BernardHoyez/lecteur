@@ -2,7 +2,6 @@ const $ = (s) => document.querySelector(s);
 const btn = $('#go'), msg = $('#msg'), vid = $('#v'), aud = $('#a');
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let hls = null;
-
 // ---------- Recherche floue ----------
 const norm = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 const STOP = new Set(['le', 'la', 'les', 'l', 'de', 'du', 'des', 'd', 'un', 'une', 'et', 'en', 'sur', 'chaine']);
@@ -14,7 +13,6 @@ function best(q, items, key) {
   for (const it of items) { const s = score(q, key(it)); if (s > bs || (s === bs && b && key(it).length < key(b).length)) { b = it; bs = s; } }
   return b && bs >= (toks(q).length <= 2 ? 1 : 0.66) ? b : null;
 }
-
 // ---------- Voix ----------
 const dire = (t) => new Promise((r) => {
   msg.textContent = t; speechSynthesis.cancel();
@@ -38,7 +36,6 @@ function categorie(alts) {
   }
   return null;
 }
-
 // ---------- Bibliothèque locale (IndexedDB) ----------
 const db = () => new Promise((ok, ko) => { const r = indexedDB.open('lecteur', 1); r.onupgradeneeded = () => r.result.createObjectStore('s'); r.onsuccess = () => ok(r.result); r.onerror = ko; });
 const get = async (k) => { const d = await db(); return new Promise((ok) => { const q = d.transaction('s').objectStore('s').get(k); q.onsuccess = () => ok(q.result); }); };
@@ -66,10 +63,29 @@ $('#lib').onclick = async () => {
 };
 $('#f').onchange = (e) => ajouter([...e.target.files].map((f) => ({
   kind: kindOf(f.name) || (f.type.startsWith('video') ? 'video' : 'musique'), name: f.name, path: f.webkitRelativePath || f.name, file: f })));
-async function acces() { // permission de lecture des dossiers (geste utilisateur = clic)
+async function acces() {
   for (const d of (await get('dirs')) || []) try { if (await d.queryPermission({ mode: 'read' }) !== 'granted') await d.requestPermission({ mode: 'read' }); } catch (e) {}
 }
-
+// Affiche tous les fichiers musicaux indexés avant d'ouvrir l'écoute vocale.
+async function afficherCatalogueMusique() {
+  const titres = (await lib()).filter((x) => x.kind === 'musique').sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+  let zone = $('#catalogue');
+  if (!zone) {
+    zone = document.createElement('section'); zone.id = 'catalogue';
+    zone.setAttribute('aria-live', 'polite');
+    msg.insertAdjacentElement('afterend', zone);
+  }
+  zone.replaceChildren();
+  const h = document.createElement('strong');
+  h.textContent = titres.length ? `Titres disponibles (${titres.length})` : 'Aucun titre musical indexé';
+  zone.appendChild(h);
+  if (!titres.length) {
+    const p = document.createElement('p'); p.textContent = 'Utilisez « Indexer mes musiques/vidéos » pour ajouter votre bibliothèque.'; zone.appendChild(p); return;
+  }
+  const ul = document.createElement('ul');
+  for (const t of titres) { const li = document.createElement('li'); li.textContent = t.name; ul.appendChild(li); }
+  zone.appendChild(ul);
+}
 // ---------- Chaînes en direct ----------
 async function radioBrowser(q) {
   try {
@@ -100,7 +116,6 @@ async function chercher(c, q) {
   const ch = best(q, cat, (x) => x.nom + ' ' + (x.alias || '')) || (c === 'radio' ? await radioBrowser(q) : await iptv(q));
   return ch && { urls: ch.urls || [ch.url], titre: ch.nom, video: c === 'tv', live: true };
 }
-
 // ---------- Lecture ----------
 let wd = null;
 const chargerHls = () => window.Hls ? Promise.resolve() : new Promise((ok) => Object.assign(document.head.appendChild(document.createElement('script')), { src: 'https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js', onload: ok }));
@@ -112,7 +127,6 @@ function stopper() {
 function jouer(r) {
   const m = r.video ? vid : aud; vid.hidden = !r.video; let i = -1, last = -1;
   const nat = !!m.canPlayType('application/vnd.apple.mpegurl'), log = ['natif=' + (nat ? 'oui' : 'non')];
-  // hls.js d'abord (si pas de HLS natif), puis lecture native ; une URL après l'autre
   const essais = r.urls.flatMap((u) => /\.m3u8/.test(u) && !nat ? [[u, 'hls'], [u, 'natif']] : [[u, 'natif']]);
   const suivant = async (why) => {
     clearInterval(wd); if (hls) { hls.destroy(); hls = null; }
@@ -133,7 +147,6 @@ function jouer(r) {
   msg.textContent = '▶ ' + r.titre; suivant();
   if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: r.titre });
 }
-
 // ---------- Dialogue ----------
 async function lancer() {
   stopper(); await acces();
@@ -143,7 +156,11 @@ async function lancer() {
   if (!k) return dire(a ? 'Dites télé, radio, musique ou vidéo.' : "Je n'ai rien entendu.");
   let q = k.reste;
   if (!q) {
-    q = await demander(k.c === 'musique' ? 'Quel auteur ou chanteur ?' : k.c === 'video' ? 'Quel titre ou quel auteur ?' : 'Quelle chaîne ?');
+    if (k.c === 'musique') {
+      await dire('Quel auteur ou chanteur ?');
+      await afficherCatalogueMusique();
+      const reponse = await ecouter(); q = Array.isArray(reponse) ? norm(reponse[0]) : '';
+    } else q = await demander(k.c === 'video' ? 'Quel titre ou quel auteur ?' : 'Quelle chaîne ?');
     if (q && k.c === 'musique') { const t = await demander('Quel titre ?'); if (t) q += ' ' + t; }
   }
   const r = q && await chercher(k.c, q);

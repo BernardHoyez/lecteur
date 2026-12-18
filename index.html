@@ -11,6 +11,11 @@ body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:ce
 #msg{min-height:2em;padding:0 1rem}
 video{width:100%;max-height:60vh;background:#000}
 small{opacity:.7}#lib{background:none;border:1px solid #475569;color:inherit;border-radius:.5rem;padding:.4rem .8rem}
+#catalogue{width:min(90vw,650px);max-height:42vh;overflow:auto;text-align:left;background:#1e293b;border:1px solid #475569;border-radius:.7rem;padding:.8rem 1rem;box-sizing:border-box}
+#catalogue strong{display:block;text-align:center;margin-bottom:.5rem}
+#catalogue ul{margin:.4rem 0;padding-left:1.5rem;columns:2;column-gap:2rem}
+#catalogue li{break-inside:avoid;padding:.12rem 0;font-size:.9rem}
+@media(max-width:520px){#catalogue ul{columns:1}}
 </style></head><body>
 <button id="go">🎧 Ecouter/Regarder</button>
 <div id="msg">Dites : télé, radio, musique ou vidéo</div>
